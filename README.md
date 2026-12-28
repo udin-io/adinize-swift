@@ -96,12 +96,15 @@ if case .success(let verification) = result {
   each renewal and refund too, so Adinize counts them for the same ad.
 - The app sends no price. Adinize checks Apple's signature on the transaction
   and reads the amount from it. A sandbox purchase never counts.
-- A failed call throws. Call it again later: the same sign-up or transaction
-  counts once.
+- Call `firstLaunchLink()` first. It ties the install to its ad, so until it has
+  its answer both calls throw `firstLaunchNotChecked`.
+- After an error, call again later: the same sign-up or transaction counts
+  once.
 - If your app already passes its own `appAccountToken`, keep it.
   `purchased(signedTransaction:)` then still ties the purchase to the install.
-- Without `trackingAllowed: true`, Adinize keeps the sign-up and the purchase
-  in its own reports and sends them to no ad platform.
+- With `trackingAllowed: false`, Adinize keeps the sign-up and the purchase in
+  its own reports and sends them to no ad platform. One call with `false` holds
+  for everything this install does later.
 
 ## Keep the campaign on later events
 

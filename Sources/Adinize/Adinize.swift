@@ -74,12 +74,14 @@ public final class Adinize: @unchecked Sendable {
     /// ad that brought the install. Call it once, when the account exists.
     ///
     /// Pass `trackingAllowed: true` only when the person allowed tracking in
-    /// App Tracking Transparency. Without it, Adinize sends nothing about the
-    /// sign-up to an ad platform.
+    /// App Tracking Transparency. After one call with `false`, Adinize sends
+    /// nothing more about this install to an ad platform.
     ///
-    /// A failed call (offline, a busy server) throws; call it again later. The
-    /// same sign-up sent twice counts once.
-    public func signedUp(trackingAllowed: Bool = false) async throws {
+    /// `firstLaunchLink()` ties the install to its ad, so it comes first: until
+    /// it has its answer this throws `firstLaunchNotChecked`. That, or a failed
+    /// call (offline, a busy server), needs a call again later. The same
+    /// sign-up sent twice counts once.
+    public func signedUp(trackingAllowed: Bool) async throws {
         try await report("sign_up", proof: nil, trackingAllowed: trackingAllowed)
     }
 
@@ -90,13 +92,14 @@ public final class Adinize: @unchecked Sendable {
     ///
     /// ```swift
     /// if case .success(let verification) = result {
-    ///     try await adinize.purchased(signedTransaction: verification.jwsRepresentation)
+    ///     try await adinize.purchased(signedTransaction: verification.jwsRepresentation,
+    ///                                 trackingAllowed: allowed)
     /// }
     /// ```
     ///
-    /// `trackingAllowed` and a failed call work as in `signedUp`. The same
+    /// `trackingAllowed` and an error work as in `signedUp`. The same
     /// transaction sent twice counts once, and a sandbox one never counts.
-    public func purchased(signedTransaction: String, trackingAllowed: Bool = false) async throws {
+    public func purchased(signedTransaction: String, trackingAllowed: Bool) async throws {
         try await report("purchase", proof: signedTransaction, trackingAllowed: trackingAllowed)
     }
 
@@ -139,6 +142,7 @@ public final class Adinize: @unchecked Sendable {
     }
 
     private func report(_ event: String, proof: String?, trackingAllowed: Bool) async throws {
+        guard firstLaunchChecked else { throw AdinizeError.firstLaunchNotChecked }
         var body = ["event": event]
         body["proof"] = proof
         let request = try post("events", body, trackingAllowed: trackingAllowed)
@@ -164,6 +168,12 @@ public final class Adinize: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    private var firstLaunchChecked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return defaults.bool(forKey: Adinize.firstLaunchKey)
     }
 
     private func beginFirstLaunch() -> Bool {
@@ -239,4 +249,7 @@ public enum AdinizeError: Error, Equatable {
     /// Adinize answered with an unexpected HTTP status, such as 429 when
     /// the app called too often.
     case http(status: Int)
+    /// `firstLaunchLink()` has not had its answer yet, so nobody knows the ad
+    /// this install came from. Call it first, then send the event again.
+    case firstLaunchNotChecked
 }

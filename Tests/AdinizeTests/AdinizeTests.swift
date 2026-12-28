@@ -158,10 +158,10 @@ final class AdinizeTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
     }
 
-    func testASignUpNamesTheInstallAndAllowsNoTrackingUnlessTheAppSaysSo() async throws {
-        let adinize = makeAdinize()
+    func testASignUpNamesTheInstallAndWhetherTrackingIsAllowed() async throws {
+        let adinize = try await launched()
         StubProtocol.handler = { _ in (202, Data("{}".utf8)) }
-        try await adinize.signedUp()
+        try await adinize.signedUp(trackingAllowed: false)
         try await adinize.signedUp(trackingAllowed: true)
 
         let first = StubProtocol.requests[0]
@@ -178,9 +178,32 @@ final class AdinizeTests: XCTestCase {
         XCTAssertEqual((allowed["app_data"] as? [String: Any])?["advertiser_tracking_enabled"] as? Bool, true)
     }
 
+    func testAnEventBeforeTheFirstLaunchHasItsAnswerThrowsAndSendsNothing() async throws {
+        let adinize = makeAdinize()
+        clipboard = URL(string: "https://go.example.com/shoes?adz_click=\(token)")
+        StubProtocol.handler = { _ in (503, Data()) }
+        _ = try? await adinize.firstLaunchLink()
+
+        do {
+            try await adinize.signedUp(trackingAllowed: false)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? AdinizeError, .firstLaunchNotChecked)
+        }
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+    }
+
+    /// An app whose first launch has its answer, with no link copied.
+    func launched() async throws -> Adinize {
+        let adinize = makeAdinize()
+        _ = try await adinize.firstLaunchLink()
+        return adinize
+    }
+
     func testAPurchaseSendsTheTransactionAppleSigned() async throws {
+        let adinize = try await launched()
         StubProtocol.handler = { _ in (202, Data("{}".utf8)) }
-        try await makeAdinize().purchased(signedTransaction: "header.payload.signature")
+        try await adinize.purchased(signedTransaction: "header.payload.signature", trackingAllowed: true)
 
         let sent = try body(of: StubProtocol.requests[0])
         XCTAssertEqual(sent["event"] as? String, "purchase")
@@ -188,13 +211,13 @@ final class AdinizeTests: XCTestCase {
     }
 
     func testAServerWithoutTheseCallsIsNoErrorAndABusyOneThrows() async throws {
-        let adinize = makeAdinize()
+        let adinize = try await launched()
         StubProtocol.handler = { _ in (404, Data()) }
-        try await adinize.signedUp()
+        try await adinize.signedUp(trackingAllowed: false)
 
         StubProtocol.handler = { _ in (503, Data()) }
         do {
-            try await adinize.purchased(signedTransaction: "header.payload.signature")
+            try await adinize.purchased(signedTransaction: "header.payload.signature", trackingAllowed: false)
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error as? AdinizeError, .http(status: 503))
