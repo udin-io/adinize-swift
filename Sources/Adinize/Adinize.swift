@@ -74,8 +74,8 @@ public final class Adinize: @unchecked Sendable {
     /// ad that brought the install. Call it once, when the account exists.
     ///
     /// Pass `trackingAllowed: true` only when the person allowed tracking in
-    /// App Tracking Transparency. After one call with `false`, Adinize sends
-    /// nothing more about this install to an ad platform.
+    /// App Tracking Transparency. After one call with `false`, no
+    /// later sign-up or purchase of this install goes to an ad platform.
     ///
     /// `firstLaunchLink()` ties the install to its ad, so it comes first: until
     /// it has its answer this throws `firstLaunchNotChecked`. That, or a failed

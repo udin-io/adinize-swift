@@ -66,6 +66,9 @@ Task {
   with no network call.
 - Reading the clipboard shows iOS's paste prompt. Call it when your first
   screen explains why, such as "Continue where you left off?".
+- With `trackingAllowed` false or left out, no later sign-up or purchase of this
+  install goes to an ad platform, also when a later call says `true`. Ask with
+  App Tracking Transparency before this call.
 - It matches the click only through the copied link. It never matches a
   phone by its network address or model: Apple forbids that.
 - Pass `trackingAllowed: true` only when the person allowed tracking in App
