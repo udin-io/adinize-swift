@@ -66,12 +66,48 @@ Task {
   with no network call.
 - Reading the clipboard shows iOS's paste prompt. Call it when your first
   screen explains why, such as "Continue where you left off?".
+- With `trackingAllowed` false or left out, no later sign-up or purchase of this
+  install goes to an ad platform, also when a later call says `true`. Ask with
+  App Tracking Transparency before this call.
 - It matches the click only through the copied link. It never matches a
   phone by its network address or model: Apple forbids that.
 - Pass `trackingAllowed: true` only when the person allowed tracking in App
   Tracking Transparency. Adinize then reports the install to the ad
   platforms with its campaign. Otherwise the install is reported with no
   campaign. The SDK never asks for tracking itself.
+
+## Count sign-ups and purchases for the ad
+
+From version 0.2.0. Tell Adinize when a person signs up and when they buy, and
+its reports show which ad brought each paying user.
+
+```swift
+import StoreKit
+
+// Once, when the account exists:
+try await adinize.signedUp(trackingAllowed: allowed)
+
+// At a purchase, a subscription or the start of a free trial:
+let result = try await product.purchase(options: [.appAccountToken(adinize.purchaseToken)])
+if case .success(let verification) = result {
+    try await adinize.purchased(signedTransaction: verification.jwsRepresentation,
+                                trackingAllowed: allowed)
+}
+```
+
+- Pass `purchaseToken` with every purchase. Apple then names the install in
+  each renewal and refund too, so Adinize counts them for the same ad.
+- The app sends no price. Adinize checks Apple's signature on the transaction
+  and reads the amount from it. A sandbox purchase never counts.
+- Call `firstLaunchLink()` first. It ties the install to its ad, so until it has
+  its answer both calls throw `firstLaunchNotChecked`.
+- After an error, call again later: the same sign-up or transaction counts
+  once.
+- If your app already passes its own `appAccountToken`, keep it.
+  `purchased(signedTransaction:)` then still ties the purchase to the install.
+- With `trackingAllowed: false`, Adinize keeps the sign-up and the purchase in
+  its own reports and sends them to no ad platform. One call with `false` holds
+  for everything this install does later.
 
 ## Keep the campaign on later events
 
@@ -86,7 +122,11 @@ that brought the install.
 - At first launch: the install id, `ios`, the copied click's token, the iOS
   version and whether tracking is allowed: `POST https://<link domain>/_adinize/v1/installs`.
 
-Each request carries the user agent `adinize-ios/0.1.0`, never the phone's
+- When your app calls `signedUp` or `purchased`: the install id, `ios`, the iOS
+  version, whether tracking is allowed and, for a purchase, the transaction
+  Apple signed: `POST https://<link domain>/_adinize/v1/events`.
+
+Each request carries the user agent `adinize-ios/0.2.0`, never the phone's
 own. The server sees the phone's network address, as with any request, and
 uses it only to limit how often one address may call.
 
