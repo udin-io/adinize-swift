@@ -42,7 +42,7 @@ public final class Adinize: @unchecked Sendable {
         self.pasteboard = pasteboard
     }
 
-    static let userAgent = "adinize-ios/0.1.0"
+    static let userAgent = "adinize-ios/0.2.0"
     private let lock = NSLock()
     private var firstLaunchRunning = false
 
@@ -57,6 +57,47 @@ public final class Adinize: @unchecked Sendable {
         let id = UUID().uuidString.lowercased()
         defaults.set(id, forKey: Adinize.installIdKey)
         return id
+    }
+
+    /// `installId` as the UUID the App Store takes at a purchase. Pass it with
+    /// every purchase, and Apple itself then tells Adinize which install paid:
+    ///
+    /// ```swift
+    /// let result = try await product.purchase(options: [.appAccountToken(adinize.purchaseToken)])
+    /// ```
+    public var purchaseToken: UUID {
+        // `installId` is a UUID this class wrote.
+        UUID(uuidString: installId)!
+    }
+
+    /// Tells Adinize that the person signed up, so the sign-up counts for the
+    /// ad that brought the install. Call it once, when the account exists.
+    ///
+    /// Pass `trackingAllowed: true` only when the person allowed tracking in
+    /// App Tracking Transparency. Without it, Adinize sends nothing about the
+    /// sign-up to an ad platform.
+    ///
+    /// A failed call (offline, a busy server) throws; call it again later. The
+    /// same sign-up sent twice counts once.
+    public func signedUp(trackingAllowed: Bool = false) async throws {
+        try await report("sign_up", proof: nil, trackingAllowed: trackingAllowed)
+    }
+
+    /// Tells Adinize about a purchase, a subscription or the start of a free
+    /// trial. `signedTransaction` is StoreKit's `jwsRepresentation` of the
+    /// verified transaction. Adinize checks Apple's signature and reads the
+    /// amount from it, so the app sends no price.
+    ///
+    /// ```swift
+    /// if case .success(let verification) = result {
+    ///     try await adinize.purchased(signedTransaction: verification.jwsRepresentation)
+    /// }
+    /// ```
+    ///
+    /// `trackingAllowed` and a failed call work as in `signedUp`. The same
+    /// transaction sent twice counts once, and a sandbox one never counts.
+    public func purchased(signedTransaction: String, trackingAllowed: Bool = false) async throws {
+        try await report("purchase", proof: signedTransaction, trackingAllowed: trackingAllowed)
     }
 
     /// The link a tapped URL names, or nil when the URL is not on the link
@@ -86,21 +127,7 @@ public final class Adinize: @unchecked Sendable {
             return nil
         }
 
-        let body: [String: Any] = [
-            "install_id": installId,
-            "platform": "ios",
-            "click": token,
-            "app_data": [
-                "os": "ios",
-                "os_version": Adinize.osVersion(),
-                "advertiser_tracking_enabled": trackingAllowed
-            ]
-        ]
-
-        var request = URLRequest(url: endpoint("installs"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let request = try post("installs", ["click": token], trackingAllowed: trackingAllowed)
         do {
             let link = try await send(request)
             finished = true
@@ -109,6 +136,34 @@ public final class Adinize: @unchecked Sendable {
             finished = true
             return nil
         }
+    }
+
+    private func report(_ event: String, proof: String?, trackingAllowed: Bool) async throws {
+        var body = ["event": event]
+        body["proof"] = proof
+        let request = try post("events", body, trackingAllowed: trackingAllowed)
+        let status = try await answer(to: request)?.status
+        // 404 is a server from before these calls: there is nobody to tell.
+        if let status, !(200...299).contains(status), status != 404 {
+            throw AdinizeError.http(status: status)
+        }
+    }
+
+    private func post(_ path: String, _ fields: [String: String], trackingAllowed: Bool) throws -> URLRequest {
+        var body: [String: Any] = fields
+        body["install_id"] = installId
+        body["platform"] = "ios"
+        body["app_data"] = [
+            "os": "ios",
+            "os_version": Adinize.osVersion(),
+            "advertiser_tracking_enabled": trackingAllowed
+        ] as [String: Any]
+
+        var request = URLRequest(url: endpoint(path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
     }
 
     private func beginFirstLaunch() -> Bool {
@@ -154,15 +209,19 @@ public final class Adinize: @unchecked Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> AdinizeLink? {
+        guard let (status, data) = try await answer(to: request) else { return nil }
+        switch status {
+        case 200: return AdinizeLink(json: data)
+        case 404: return nil
+        default: throw AdinizeError.http(status: status)
+        }
+    }
+
+    private func answer(to request: URLRequest) async throws -> (status: Int, data: Data)? {
         var request = request
         request.setValue(Adinize.userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { return nil }
-        switch http.statusCode {
-        case 200: return AdinizeLink(json: data)
-        case 404: return nil
-        default: throw AdinizeError.http(status: http.statusCode)
-        }
+        return (response as? HTTPURLResponse).map { ($0.statusCode, data) }
     }
 
     static func systemPasteboardURL() -> URL? {
