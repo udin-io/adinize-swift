@@ -154,6 +154,44 @@ final class AdinizeTests: XCTestCase {
         XCTAssertTrue(StubProtocol.requests.isEmpty)
     }
 
+    func testThePackageShipsItsPrivacyFileForApple() throws {
+        let url = try XCTUnwrap(privacyFile, "the built package holds no PrivacyInfo.xcprivacy")
+        let file = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: url), format: nil) as? [String: Any])
+
+        let functions = try XCTUnwrap(file["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        XCTAssertEqual(functions.map { $0["NSPrivacyAccessedAPIType"] as? String },
+                       ["NSPrivacyAccessedAPICategoryUserDefaults"])
+        XCTAssertEqual(functions.first?["NSPrivacyAccessedAPITypeReasons"] as? [String], ["CA92.1"])
+
+        let data = try XCTUnwrap(file["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let purposes = Dictionary(uniqueKeysWithValues: data.map { type in
+            (type["NSPrivacyCollectedDataType"] as? String,
+             (type["NSPrivacyCollectedDataTypePurposes"] as? [String] ?? [])
+                .map { $0.replacingOccurrences(of: "NSPrivacyCollectedDataTypePurpose", with: "") })
+        })
+        let all = ["DeveloperAdvertising", "Analytics", "AppFunctionality"]
+        XCTAssertEqual(purposes, ["NSPrivacyCollectedDataTypeDeviceID": all,
+                                  "NSPrivacyCollectedDataTypeAdvertisingData": all,
+                                  "NSPrivacyCollectedDataTypeProductInteraction": ["DeveloperAdvertising", "Analytics"],
+                                  "NSPrivacyCollectedDataTypeOtherDataTypes": all])
+        for type in data {
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeTracking"] as? Bool, true)
+        }
+    }
+
+    /// The file inside the package's own resource bundle, which a build puts
+    /// beside the tests or in the app that runs them.
+    var privacyFile: URL? {
+        let tests = Bundle(for: AdinizeTests.self)
+        let places = [tests.resourceURL, tests.bundleURL.deletingLastPathComponent(), Bundle.main.resourceURL]
+        return places.compactMap { $0?.appendingPathComponent("Adinize_Adinize.bundle") }
+            .compactMap(Bundle.init(url:))
+            .compactMap { $0.url(forResource: "PrivacyInfo", withExtension: "xcprivacy") }
+            .first
+    }
+
     func testTheInstallIdStaysTheSame() {
         let adinize = makeAdinize()
         XCTAssertEqual(adinize.installId, adinize.installId)

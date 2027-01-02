@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "Adinize", targets: ["Adinize"])
     ],
     targets: [
-        .target(name: "Adinize"),
+        .target(name: "Adinize", resources: [.process("PrivacyInfo.xcprivacy")]),
         .testTarget(name: "AdinizeTests", dependencies: ["Adinize"])
     ]
 )
